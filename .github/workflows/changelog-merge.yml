@@ -1,0 +1,84 @@
+name: Changelog Merge
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  update-changelog:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/github-script@v7
+        id: check
+        with:
+          script: |
+            const comments = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number
+            });
+
+            // Find the changelog bot comment (posted by github-actions bot)
+            const botComment = comments.data.find(c =>
+              c.user.login === 'github-actions[bot]' &&
+              c.body.includes('### Changelog Entry')
+            );
+
+            if (!botComment) {
+              core.setOutput('skip', 'true');
+              return;
+            }
+
+            // Check if the checkbox is ticked
+            if (!botComment.body.includes('- [x] Include in changelog')) {
+              core.setOutput('skip', 'true');
+              return;
+            }
+
+            // Extract the entry from the code block
+            const match = botComment.body.match(/```\n([\s\S]*?)\n```/);
+            if (!match) {
+              core.setOutput('skip', 'true');
+              return;
+            }
+
+            core.setOutput('skip', 'false');
+            core.setOutput('entry', match[1].trim());
+
+      - name: Update CHANGELOG.md
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          DATE=$(date +%Y-%m-%d)
+          ENTRY="${{ steps.check.outputs.entry }}"
+          PR_NUM="${{ github.event.pull_request.number }}"
+          PR_URL="${{ github.event.pull_request.html_url }}"
+
+          # Create CHANGELOG.md if it doesn't exist
+          if [ ! -f CHANGELOG.md ]; then
+            echo "# Changelog" > CHANGELOG.md
+            echo "" >> CHANGELOG.md
+          fi
+
+          # Build the new entry
+          NEW_ENTRY="- ${ENTRY} ([#${PR_NUM}](${PR_URL})) — ${DATE}"
+
+          # Insert after the first line (# Changelog)
+          sed -i "1a\\
+          \\
+          ${NEW_ENTRY}" CHANGELOG.md
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git commit -m "changelog: update from PR #${PR_NUM}"
+          git push

@@ -1,0 +1,57 @@
+name: Changelog Comment
+
+on:
+  pull_request:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const title = context.payload.pull_request.title;
+            const body = context.payload.pull_request.body || '';
+
+            // Detect category from PR title prefix
+            let category = 'CHANGE';
+            const lower = title.toLowerCase();
+            if (lower.startsWith('fix') || lower.startsWith('bug')) category = 'FIX';
+            else if (lower.startsWith('feat')) category = 'FEATURE';
+            else if (lower.startsWith('break')) category = 'BREAKING';
+            else if (lower.startsWith('chore') || lower.startsWith('refactor')) category = 'CHORE';
+            else if (lower.startsWith('docs')) category = 'DOCS';
+
+            // Clean title — remove conventional commit prefix if present
+            const cleanTitle = title.replace(/^(feat|fix|chore|docs|refactor|breaking|bug)[\s:(]*\)?[\s:]*/i, '').trim();
+
+            // Extract bullet points from PR body if available
+            let bullets = '';
+            const lines = body.split('\n').filter(l => l.trim().startsWith('- ') || l.trim().startsWith('* '));
+            if (lines.length > 0 && lines.length <= 5) {
+              bullets = '\n' + lines.map(l => `  ${l.trim()}`).join('\n');
+            }
+
+            const entry = `[${category}] ${cleanTitle}${bullets}`;
+
+            const comment = `### Changelog Entry
+
+            - [x] Include in changelog
+
+            \`\`\`
+            ${entry}
+            \`\`\`
+
+            > Edit the entry above if needed. Uncheck the box to skip changelog.
+            > This will be added to \`CHANGELOG.md\` when the PR is merged.`.replace(/^            /gm, '');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+              body: comment
+            });
